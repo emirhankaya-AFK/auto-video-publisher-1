@@ -44,3 +44,7 @@ Tests: `node --test cloudflare-meta-fallback/index.test.mjs` (no real API calls)
 
 SQLite Durable Objects support Workers Free: see the
 [Cloudflare storage and migration documentation](https://developers.cloudflare.com/durable-objects/reference/durable-objects-migrations/).
+
+## Connected Workers Builds
+
+The existing Worker is connected to the repository's `main` branch. The production build uses the repository root and `npx wrangler deploy --config cloudflare-meta-fallback/wrangler.toml`; preview builds are not needed. The configured deployment intentionally uses dry-run first. Verify the new active version, a scheduled GitHub history read, and both owner switches before enabling live fallback. Do not log credentials or remove existing reservations.
