@@ -11,7 +11,7 @@ import re
 from pathlib import Path
 
 
-AGE = timedelta(hours=36)
+AGE = timedelta(hours=48)
 MIN_VIEWS = 10
 # Ordered serialized content is held until a separate safe policy is designed.
 EXCLUDED_ACCOUNTS = {"🎬 Film Mağarası", "📺 ToonZone"}
