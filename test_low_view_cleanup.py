@@ -181,7 +181,7 @@ class LowViewAssessmentTests(unittest.TestCase):
     def test_default_per_account_cap_is_ten_and_deletes_oldest_first(self):
         report = {"collection_complete": True, "candidates": [
             {"account": "A", "content_id": str(i), "views": 2,
-             "published_at": (NOW - timedelta(hours=36 + i)).isoformat()}
+             "published_at": (NOW - timedelta(hours=48 + i)).isoformat()}
             for i in range(11)
         ]}
         page = {"page_token": "test-token", "user_access_token": "test-user-token",
