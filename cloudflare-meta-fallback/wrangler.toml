@@ -9,7 +9,7 @@ keep_vars = true
 crons = ["27,57 * * * *"]
 
 [vars]
-FALLBACK_MODE = "dry-run"
+FALLBACK_MODE = "enabled"
 
 [[durable_objects.bindings]]
 name = "META_FALLBACK_SLOTS"
