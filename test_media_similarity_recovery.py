@@ -39,3 +39,26 @@ class FingerprintRecoveryTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "video_fingerprint_unavailable"):
             visual_fingerprint("clip.mp4", runner=runner)
         self.assertEqual(runner.call_count, 2)
+
+
+class StreamTimelineRecoveryTests(unittest.TestCase):
+    def test_shorter_visible_stream_resamples_real_frames(self):
+        from media_similarity import visual_fingerprint_stream_recovery
+        runner = Mock(side_effect=[output(b"10"), output(FRAME), output(FRAME),
+                                   output(b""), output(b""),
+                                   output(b'{"streams":[{"duration":"6"}],"format":{"duration":"10"}}'),
+                                   output(FRAME), output(FRAME), output(FRAME)])
+        result = visual_fingerprint_stream_recovery("clip.mp4", runner=runner)
+        self.assertEqual(result["duration_ms"], 6000)
+        self.assertEqual(len(result["frames"]), 3)
+        for call, stamp in zip(runner.call_args_list[-3:], ("0.900", "3.000", "5.100")):
+            args = call.args[0]
+            self.assertEqual(args[args.index("-ss")+1], stamp)
+
+    def test_matching_timeline_cannot_bypass_missing_frame(self):
+        from media_similarity import visual_fingerprint_stream_recovery
+        runner = Mock(side_effect=[output(b"10"), output(b""), output(b""),
+                                   output(b'{"streams":[{"duration":"10"}],"format":{"duration":"10"}}')])
+        with self.assertRaisesRegex(RuntimeError, "video_fingerprint_invalid_frame"):
+            visual_fingerprint_stream_recovery("clip.mp4", runner=runner)
+        self.assertEqual(runner.call_count, 4)

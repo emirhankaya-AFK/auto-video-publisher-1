@@ -25,12 +25,13 @@ def _command(argv, *, timeout, runner=subprocess.run):
     return result.stdout
 
 
-def visual_fingerprint(path, *, runner=subprocess.run):
+def visual_fingerprint(path, *, runner=subprocess.run, video_duration=None):
     """Three sampled 64-bit dHashes; deliberately not a copyright classifier."""
     path = str(Path(path).resolve())
-    output = _command(["ffprobe", "-v", "error", "-show_entries",
+    output = (_command(["ffprobe", "-v", "error", "-show_entries",
                        "format=duration", "-of", "default=nw=1:nk=1", path],
                       timeout=30, runner=runner)
+              if video_duration is None else str(video_duration))
     try:
         duration = float(output.strip())
     except (ValueError, TypeError):
@@ -68,6 +69,39 @@ def visual_fingerprint(path, *, runner=subprocess.run):
         frames.append(f"{bits:016x}")
     return {"version": 1, "duration_ms": round(duration * 1000),
             "frames": frames}
+
+
+def visual_fingerprint_stream_recovery(path, *, runner=subprocess.run):
+    """Recover only with a real independently probed video-stream timeline.
+
+    Audio/container duration can exceed the visible stream and place the 85%
+    sample beyond the last frame. Do not fabricate a frame or change the
+    similarity thresholds. Serial-source proofs still use the original path.
+    """
+    try:
+        return visual_fingerprint(path, runner=runner)
+    except RuntimeError as exc:
+        if str(exc) != "video_fingerprint_invalid_frame":
+            raise
+    path = str(Path(path).resolve())
+    import json
+    raw = _command(["ffprobe", "-v", "error", "-select_streams", "V:0",
+                    "-show_entries", "stream=duration:format=duration",
+                    "-of", "json", path], timeout=30, runner=runner)
+    try:
+        probe = json.loads(raw)
+        streams = probe["streams"]
+        if len(streams) != 1:
+            raise ValueError("ambiguous stream")
+        actual = float(streams[0]["duration"])
+        container = float(probe["format"]["duration"])
+        if not (math.isfinite(actual) and math.isfinite(container)
+                and 1 <= actual < container * 0.95 and container < 10800):
+            raise ValueError("unproven duration mismatch")
+    except (ValueError, TypeError, KeyError, IndexError):
+        raise RuntimeError("video_fingerprint_invalid_frame") from None
+    # All three original fractions must still decode to exact 72-byte frames.
+    return visual_fingerprint(path, runner=runner, video_duration=actual)
 
 
 def similar(left, right):
