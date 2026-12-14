@@ -1496,7 +1496,7 @@ def plan(audit=False):
             caption_hash = entry.get("caption_hash")
             # Fixed TXT repeats on every clip: caption is not a source identity.
             # Remote caption matching must NEVER convert its uncertain intent to done.
-            if entry.get("caption_source") == "account-fixed-txt":
+            if entry.get("archive_replay") or entry.get("caption_source") == "account-fixed-txt":
                 continue
             if entry["status"] != "done" and caption_hash in ambiguous_captions[entry["platform"]]:
                 report.append("HELD: previous uncertain intent matches multiple remote posts.")
@@ -1650,6 +1650,7 @@ def plan(audit=False):
             videos = [v for v in videos if not any(
                 k.endswith(":" + v["id"]) and e["route"] in {"tarladaki", "penguen"} and e["route"] != route
                 for k, e in state["entries"].items())]
+        replay_videos = None
         if source == "film":
             videos = [v for v in videos if parse_order(Path(v["name"]).stem, "film")]
             if film_part8_local_only_export_hold(route, files, state["entries"]):
@@ -1662,6 +1663,8 @@ def plan(audit=False):
                     "original source stays subject to all publish safety gates."
                 )
             videos.sort(key=lambda v: (not v["name"].lower().startswith("yoksul_1986_"), parse_order(Path(v["name"]).stem, "film")))
+            # The ordinary first-pass series handoff does not erase the historical catalog.
+            replay_videos = list(videos)
             # Explicit owner handoff after Bıçkın 8 proved visually duplicated
             # Part 3. Reconcile historical ledger and remote history as usual,
             # but plan ONLY the complete fresh series. No old intent is reset.
@@ -1780,6 +1783,10 @@ def plan(audit=False):
                     continue
                 key = f"{route}:{p}:{item['id']}"
                 existing = state["entries"].get(key, {})
+                if existing.get("archive_replay") and existing.get("status") != "done":
+                    # A previous replay has reused text; do not infer its receipt or retry it.
+                    skip_unproven_candidate = True
+                    continue
                 if tarladaki_ig_once and existing:
                     continue  # Never retry an old source or ambiguous container in the one-shot.
                 cap_hash = caption_key(captions[p])
@@ -2201,6 +2208,26 @@ def plan(audit=False):
                           and counts.get("facebook", 0) < target_count(route, now))
                 if not fb_due:
                     break
+        if (selected is None and not audit and not source_account and not rescue_only
+                and not video_recovery_only and not tarladaki_ig_once
+                and not film_ten_once and not film_gap_once
+                and os.getenv("GITHUB_RUN_ATTEMPT") == "1"):
+            from archive_replay import reserve_replay
+            def original_replay_caption(video, platform):
+                with tempfile.TemporaryDirectory() as tmp:
+                    text, _origin = copies(route, video, files, Path(tmp))
+                return text[platform]
+
+            replay = reserve_replay(
+                state, route, page_name, replay_videos if replay_videos is not None else videos,
+                platforms, counts, due, histories, clock.date().isoformat(),
+                os.environ["GITHUB_RUN_ID"], caption_key,
+                lambda row: route_clock(route, timestamp(row)).date().isoformat(),
+                original_replay_caption)
+            if replay:
+                plans.append(replay)
+                selected = replay
+                report.append("ARCHIVE REPLAY: " + replay["name"] + "; platforms=" + ",".join(replay["platforms"]))
         if selected is None:
             report.append("No eligible unpublished item below the daily target.")
             # An empty/blocked queue below a due target is an operational
@@ -2493,7 +2520,11 @@ def publish():
                     checksum = hashlib.md5(video.read_bytes()).hexdigest()
                     if checksum != item["approved_md5"]:
                         raise RuntimeError("Human-approved content checksum mismatch")
-                if os.getenv("ADVANCED_DEDUPE_ENABLED", "false").lower() == "true":
+                from archive_replay import is_reserved_replay
+                replay = is_reserved_replay(item, state, os.getenv("GITHUB_RUN_ID", ""))
+                if item.get("archive_replay") and not replay:
+                    raise RuntimeError("Archive replay reservation invalid")
+                if not replay and os.getenv("ADVANCED_DEDUPE_ENABLED", "false").lower() == "true":
                     from media_similarity import visual_fingerprint
                     source_fingerprint = visual_fingerprint(video)
                 from subtitle_pipeline import prepare_subtitles
