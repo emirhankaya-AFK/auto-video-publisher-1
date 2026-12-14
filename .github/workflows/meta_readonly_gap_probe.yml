@@ -1,0 +1,36 @@
+name: One-time Meta metric and cleanup inventory GET-only
+on:
+  pull_request:
+    paths: ['meta_readonly_gap_probe.py', 'test_meta_readonly_gap_probe.py', '.github/workflows/meta_readonly_gap_probe.yml']
+  push:
+    branches: [main]
+    paths: ['meta_readonly_gap_probe.py', 'test_meta_readonly_gap_probe.py', '.github/workflows/meta_readonly_gap_probe.yml']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - run: pip install --require-hashes -r requirements.txt
+      - run: python -m unittest -v test_meta_readonly_gap_probe.py test_low_view_cleanup.py
+  read:
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'emirhankaya985-cloud/auto-video-publisher' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - run: pip install --require-hashes -r requirements.txt
+      - name: Read existing Meta counters only, never delete or publish
+        env:
+          META_ACCESS_TOKEN: ${{ secrets.META_ACCESS_TOKEN }}
+          LOW_VIEW_DELETE_ENABLED: 'false'
+        run: python -u meta_readonly_gap_probe.py
