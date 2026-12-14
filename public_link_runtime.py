@@ -1783,6 +1783,18 @@ def plan(audit=False):
                     continue
                 key = f"{route}:{p}:{item['id']}"
                 existing = state["entries"].get(key, {})
+                from film_owner_deferred import film17_disposition, preserve_deferred
+                disposition = film17_disposition(route, p, item, existing)
+                if disposition == "defer":
+                    if not audit:
+                        preserve_deferred(existing)
+                    report.append("OWNER DEFERRED: En_Buyuk_Saban Part 17 Instagram; "
+                                  "original uncertain receipt retained; no retry; next eligible part may proceed.")
+                    continue
+                if disposition == "hold":
+                    report.append("HELD: owner-deferred Film Part 17 source identity is unverified; no upload.")
+                    held = True
+                    continue
                 if existing.get("archive_replay") and existing.get("status") != "done":
                     # A previous replay has reused text; do not infer its receipt or retry it.
                     skip_unproven_candidate = True

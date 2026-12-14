@@ -84,5 +84,41 @@ class Film17RecoveryTests(unittest.TestCase):
                 self.assertEqual(before, self.entry)
 
 
+
+class OwnerDeferralTests(unittest.TestCase):
+    def setUp(self):
+        self.item = {"id": recovery.FILM17_SOURCE_ID, "name": recovery.FILM17_FILENAME}
+        self.entry = {"route":"film","platform":"instagram","file":recovery.FILM17_FILENAME,
+            "status":"uncertain","source_sha256":recovery.FILM17_SOURCE_SHA256,
+            "caption_hash":recovery.FILM17_CAPTION_HASH,"post_id":None,
+            "failure":{"container_id":"17908115514599675","stage":"Instagram ikili video aktarımı",
+                       "http_status":400,"safe_to_repost":False}}
+
+    def test_exact_exception_keeps_full_uncertain_receipt(self):
+        from film_owner_deferred import film17_disposition, preserve_deferred
+        before=copy.deepcopy(self.entry)
+        self.assertEqual(film17_disposition("film","instagram",self.item,self.entry),"defer")
+        preserve_deferred(self.entry)
+        saved=self.entry.pop("owner_deferred")
+        self.assertEqual(self.entry,before)
+        self.assertFalse(saved["publication_confirmed"])
+        self.assertFalse(saved["retry_authorized"])
+
+    def test_only_instagram_part17_can_defer(self):
+        from film_owner_deferred import film17_disposition
+        self.assertEqual(film17_disposition("film","facebook",self.item,self.entry),"normal")
+        self.assertEqual(film17_disposition("film","instagram",{"id":"next","name":"En_Buyuk_Saban_Part_18.mp4"},{}),"normal")
+        self.assertEqual(film17_disposition("film","instagram",self.item,{}),"hold")
+        for field,value in [("source_sha256","wrong"),("container_publish_attempted",True),
+                            ("post_id","123"),("status","ready")]:
+            self.assertEqual(film17_disposition("film","instagram",self.item,{**self.entry,field:value}),"hold")
+        self.assertEqual(film17_disposition("film","instagram",{**self.item,"id":"wrong"},self.entry),"hold")
+
+    def test_verified_done_is_not_reclassified(self):
+        from film_owner_deferred import film17_disposition
+        self.assertEqual(film17_disposition("film","instagram",self.item,
+                         {**self.entry,"status":"done","post_id":"123"}),"normal")
+
+
 if __name__ == "__main__":
     unittest.main()
