@@ -926,3 +926,12 @@ def test_active_nightly_targets_exclude_cancelled_toonzone():
         assert len(accounts) == 5
         assert len(stats_reporter.reporting_meta_targets()) == 10
         assert not any(config[1] == "toonzone" for config in accounts.values())
+
+
+def test_explicit_nightly_cron_keeps_previous_date_even_after_long_queue_delay():
+    import stats_reporter
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    with patch.dict(os.environ, {"META_REPORT_CRON":"59 20 * * *"}):
+        now=datetime(2026,12,14,12,15,tzinfo=ZoneInfo("Europe/Istanbul"))
+        assert stats_reporter.resolve_report_day(now,event_name="schedule").isoformat()=="2026-12-13"
