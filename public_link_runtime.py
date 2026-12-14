@@ -1650,6 +1650,7 @@ def plan(audit=False):
             videos = [v for v in videos if not any(
                 k.endswith(":" + v["id"]) and e["route"] in {"tarladaki", "penguen"} and e["route"] != route
                 for k, e in state["entries"].items())]
+        replay_videos = None
         if source == "film":
             videos = [v for v in videos if parse_order(Path(v["name"]).stem, "film")]
             if film_part8_local_only_export_hold(route, files, state["entries"]):
@@ -1662,6 +1663,8 @@ def plan(audit=False):
                     "original source stays subject to all publish safety gates."
                 )
             videos.sort(key=lambda v: (not v["name"].lower().startswith("yoksul_1986_"), parse_order(Path(v["name"]).stem, "film")))
+            # The ordinary first-pass series handoff does not erase the historical catalog.
+            replay_videos = list(videos)
             # Explicit owner handoff after Bıçkın 8 proved visually duplicated
             # Part 3. Reconcile historical ledger and remote history as usual,
             # but plan ONLY the complete fresh series. No old intent is reset.
@@ -2207,12 +2210,20 @@ def plan(audit=False):
                     break
         if (selected is None and not audit and not source_account and not rescue_only
                 and not video_recovery_only and not tarladaki_ig_once
+                and not film_ten_once and not film_gap_once
                 and os.getenv("GITHUB_RUN_ATTEMPT") == "1"):
             from archive_replay import reserve_replay
+            def original_replay_caption(video, platform):
+                with tempfile.TemporaryDirectory() as tmp:
+                    text, _origin = copies(route, video, files, Path(tmp))
+                return text[platform]
+
             replay = reserve_replay(
-                state, route, page_name, videos, platforms, counts, due,
-                histories, clock.date().isoformat(), os.environ["GITHUB_RUN_ID"],
-                caption_key, lambda row: route_clock(route, timestamp(row)).date().isoformat())
+                state, route, page_name, replay_videos if replay_videos is not None else videos,
+                platforms, counts, due, histories, clock.date().isoformat(),
+                os.environ["GITHUB_RUN_ID"], caption_key,
+                lambda row: route_clock(route, timestamp(row)).date().isoformat(),
+                original_replay_caption)
             if replay:
                 plans.append(replay)
                 selected = replay

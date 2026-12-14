@@ -40,6 +40,13 @@ def merge_account_states(base, account_states):
                 if not key.startswith(scope + ":"):
                     raise ValueError("Entry key does not match account")
                 merged["entries"][key] = copy.deepcopy(row)
+        for name in ("archive_replay_receipts", "archive_replay_cycles"):
+            values = incoming.get(name, {})
+            if not isinstance(values, dict):
+                raise ValueError("Invalid archive replay state")
+            for key, value in values.items():
+                if isinstance(key, str) and key.startswith(scope + ":"):
+                    merged.setdefault(name, {})[key] = copy.deepcopy(value)
         alerts = incoming.get("queue_alert_days", {})
         if alerts:
             if not isinstance(alerts, dict):
