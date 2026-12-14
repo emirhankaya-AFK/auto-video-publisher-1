@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {slotsAt, evaluate, dispatchOnce, safeReadReason} from './index.mjs';
+import {slotsAt, evaluate, dispatchOnce, safeReadReason, nightlyReportSlot, dispatchNightlyReport} from './index.mjs';
 const env = {GITHUB_TOKEN:'fixture-only', FALLBACK_MODE:'enabled'};
 const at = value => Date.parse(value);
 const slot = slotsAt(at('2026-12-12T09:27:00Z')).find(s => s.route === 'tarladaki');
@@ -143,4 +143,51 @@ test('late durable reservation is retained without dispatch', async () => {
   }, slot.time + 119000, () => elapsed);
   assert.equal(requests,1);
   assert.equal(result.reason,'stale_after_reservation');
+});
+
+test('nightly report uses existing ticks and one durable reservation across both checks', async()=>{
+  const first = nightlyReportSlot(at('2026-12-14T21:27:00Z'));
+  const later = nightlyReportSlot(at('2026-12-14T21:57:00Z'));
+  assert.equal(first.day,'2026-12-14');
+  assert.equal(first.key,later.key);
+  assert.equal(nightlyReportSlot(at('2026-12-14T20:27:00Z')),null);
+  let posts=0;
+  const fetcher=async(url,options)=>{
+    assert.ok(url.includes('/daily_stats.yml/'));
+    if(options.method==='POST'){
+      posts++;
+      assert.deepEqual(JSON.parse(options.body),{ref:'main',inputs:{automatic_report_day:'2026-12-14'}});
+      return new Response(null,{status:204});
+    }
+    return json({total_count:0,workflow_runs:[]});
+  };
+  const db=storage();
+  assert.equal((await dispatchNightlyReport(first,env,db,fetcher,first.time)).state,'report_dispatched');
+  assert.equal((await dispatchNightlyReport(later,env,db,fetcher,later.time)).reason,'slot_already_reserved');
+  assert.equal(posts,1);
+});
+test('normal report running or succeeded blocks backup; no media workflow touched',async()=>{
+  const s=nightlyReportSlot(at('2026-12-14T21:27:00Z'));
+  for(const status of ['in_progress','completed']){
+    const fetcher=async(url,options)=>{
+      assert.notEqual(options.method,'POST');
+      assert.ok(url.includes('/daily_stats.yml/'));
+      return json({total_count:1,workflow_runs:[run({path:'.github/workflows/daily_stats.yml',
+        event:'schedule',created_at:'2026-12-14T20:59:00Z',status,conclusion:'success'})]});
+    };
+    assert.equal((await dispatchNightlyReport(s,env,storage(),fetcher,s.time)).state,'hold');
+  }
+});
+test('failed normal report can recover once and dry run never dispatches',async()=>{
+  const s=nightlyReportSlot(at('2026-12-14T21:27:00Z'));
+  let posts=0;
+  const fetcher=async(url,options)=>{
+    assert.ok(url.includes('/daily_stats.yml/'));
+    if(options.method==='POST'){posts++;return new Response(null,{status:204});}
+    return json({total_count:1,workflow_runs:[run({path:'.github/workflows/daily_stats.yml',
+      event:'schedule',created_at:'2026-12-14T20:59:00Z',conclusion:'failure'})]});
+  };
+  assert.equal((await dispatchNightlyReport(s,{...env,FALLBACK_MODE:'dry-run'},storage(),fetcher,s.time)).state,'missing_report');
+  assert.equal((await dispatchNightlyReport(s,env,storage(),fetcher,s.time)).state,'report_dispatched');
+  assert.equal(posts,1);
 });

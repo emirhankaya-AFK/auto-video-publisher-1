@@ -736,8 +736,17 @@ def resolve_report_day(now, *, event_name=None):
     """
     event = os.getenv("GITHUB_EVENT_NAME", "") if event_name is None else event_name
     local = now.astimezone(TZ)
-    if event == "schedule" and 0 <= local.hour < 6:
-        return local.date() - timedelta(days=1)
+    from nightly_report_guard import external_report_day
+    if event == "workflow_dispatch" and os.getenv("EXTERNAL_NIGHTLY_DAY", ""):
+        return external_report_day(os.environ, now)
+    if event == "schedule":
+        # The exact workflow cron identifies the latest intended nightly day.
+        # Do not relabel a morning/afternoon delayed 23:59 run as a new report.
+        if os.getenv("META_REPORT_CRON") == "59 20 * * *":
+            if (local.hour, local.minute) < (23, 59):
+                return local.date() - timedelta(days=1)
+        elif 0 <= local.hour < 6:
+            return local.date() - timedelta(days=1)
     return local.date()
 
 
@@ -1021,6 +1030,11 @@ def build_report(now=None):
             ]})
         # Explicitly classify whether the report archive was prepared, even
         # when one independent provider endpoint could not be measured.
+        comparison["report_origin"] = (
+            "external_nightly_fallback" if os.getenv("EXTERNAL_NIGHTLY_DAY", "")
+            and os.getenv("GITHUB_EVENT_NAME") == "workflow_dispatch"
+            else "github_schedule" if os.getenv("GITHUB_EVENT_NAME") == "schedule"
+            else "manual_or_other")
         comparison["archive_saved"] = archive_saved
         comparison["collection_errors"] = collection_errors
         comparison["report_errors"] = [
@@ -1175,7 +1189,18 @@ def notify_report_if_usable(report, *, send=None):
     if verdict not in {"complete", "partial_persisted"}:
         return "deferred_to_failure_alert"
     event_name = os.getenv("GITHUB_EVENT_NAME", "")
-    if event_name == "schedule":
+    external_nightly = (event_name == "workflow_dispatch"
+                        and bool(os.getenv("EXTERNAL_NIGHTLY_DAY", "")))
+    if external_nightly:
+        from nightly_report_guard import external_report_day
+        try:
+            expected = external_report_day(os.environ, datetime.now(TZ)).isoformat()
+        except ValueError:
+            return "notification_transport_failed"
+        if (report.comparison.get("day") != expected
+                or report.comparison.get("report_origin") != "external_nightly_fallback"):
+            return "notification_transport_failed"
+    if event_name == "schedule" or external_nightly:
         if os.getenv("GITHUB_RUN_ATTEMPT", "1") != "1":
             return "scheduled_retry_suppressed"
         day = report.comparison.get("day")

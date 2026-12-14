@@ -88,7 +88,10 @@ def _run_has_expected_report(run, expected_day, *, get, headers):
         return False
     return (isinstance(report, dict)
             and report.get("day") == expected_day
-            and report.get("timezone") == "Europe/Istanbul")
+            and report.get("timezone") == "Europe/Istanbul"
+            and (run.get("event") == "schedule"
+                 or (run.get("event") == "workflow_dispatch"
+                     and report.get("report_origin") == "external_nightly_fallback")))
 
 
 def check_daily_run(*, now=None, get=requests.get, token=None):
@@ -103,7 +106,7 @@ def check_daily_run(*, now=None, get=requests.get, token=None):
             url, headers={"Authorization": f"Bearer {token}",
                           "Accept": "application/vnd.github+json",
                           "X-GitHub-Api-Version": "2022-11-28"},
-            params={"event": "schedule", "per_page": 100},
+            params={"per_page": 100},
             timeout=20,
             allow_redirects=False,
         )
@@ -119,8 +122,11 @@ def check_daily_run(*, now=None, get=requests.get, token=None):
             if not isinstance(run, dict):
                 return {"status": "audit_unavailable", "reason": "invalid_github_response"}
             stamp = _parse_utc(run.get("created_at"))
-            if (stamp is not None and lower <= stamp <= upper and
-                    run.get("event") == "schedule" and run.get("head_branch") == "main"):
+            if (stamp is not None and lower <= stamp <= upper
+                    and run.get("head_branch") == "main"
+                    and (run.get("event") == "schedule"
+                         or (run.get("event") == "workflow_dispatch"
+                             and str(run.get("id", "")).isdecimal()))):
                 candidates.append(run)
             elif (stamp is not None and upper < stamp <= now.astimezone(timezone.utc)
                     and run.get("event") == "schedule" and run.get("head_branch") == "main"

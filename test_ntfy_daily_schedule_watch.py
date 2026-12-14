@@ -24,11 +24,11 @@ def mock_json_response(payload, *, status=200):
     return response
 
 
-def report_artifact(day):
+def report_artifact(day, origin=None):
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w") as archive:
         archive.writestr("account_views_comparison.json", json.dumps({
-            "day": day, "timezone": "Europe/Istanbul",
+            "day": day, "timezone": "Europe/Istanbul", "report_origin": origin,
         }))
     response = Mock(status_code=200)
     response.content = out.getvalue()
@@ -67,7 +67,7 @@ class MissingDailyReportTests(unittest.TestCase):
         self.assertEqual(actual["verified_report_run_id"], "123")
         self.assertFalse(any("test-token" in str(v) for v in actual.values()))
         self.assertEqual(get.call_count, 3)
-        self.assertEqual(get.call_args_list[0].kwargs["params"]["event"], "schedule")
+        self.assertNotIn("event", get.call_args_list[0].kwargs["params"])
         self.assertFalse(get.call_args_list[0].kwargs["allow_redirects"])
 
     def test_manual_run_cannot_mask_missed_schedule(self):
@@ -227,3 +227,15 @@ class MissingDailyReportTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ExternalNightlyEvidenceTests(unittest.TestCase):
+    def test_only_explicit_fallback_report_artifact_qualifies(self):
+        artifacts = mock_json_response({"artifacts":[{"name":"account-views-comparison",
+            "expired":False,"archive_download_url":"https://api.github.com/repos/example/actions/artifacts/1/zip"}]})
+        for origin, expected in [(None, "missing_or_failed"),
+                                 ("external_nightly_fallback", "healthy")]:
+            response=mock_response([scheduled("2026-10-20T21:27:35Z",
+                event="workflow_dispatch",run_id=123)])
+            get=Mock(side_effect=[response,artifacts,report_artifact("2026-10-20",origin)])
+            self.assertEqual(watch.check_daily_run(now=NOW,token="test",get=get)["status"],expected)

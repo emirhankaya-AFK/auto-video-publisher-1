@@ -125,11 +125,70 @@ export async function dispatchOnce(slot, env, storage, fetcher = fetch, now = Da
   }
 }
 
+const REPORT_WORKFLOW = 'daily_stats.yml';
+const REPORT_PATH = '.github/workflows/' + REPORT_WORKFLOW;
+
+// Use the existing Worker ticks: 00:27 and 00:57 Turkey time.
+// No publication schedule or additional cron trigger is created.
+export function nightlyReportSlot(time) {
+  if (!Number.isSafeInteger(time) || !Number.isFinite(new Date(time).getTime())) return null;
+  const date = new Date(time);
+  if (date.getUTCHours() !== 21 || ![27, 57].includes(date.getUTCMinutes())) return null;
+  const day = date.toISOString().slice(0, 10);
+  return {kind:'nightly_report', day, time, key:'nightly_report:' + day};
+}
+
+export async function dispatchNightlyReport(slot, env, storage, fetcher = fetch,
+                                            now = Date.now(), clock = () => performance.now()) {
+  const expected = nightlyReportSlot(slot.time);
+  if (!expected || expected.key !== slot.key || expected.day !== slot.day
+      || Math.abs(now - slot.time) > 120000) return {state:'hold', reason:'stale_or_invalid_tick'};
+  if (!['enabled', 'dry-run'].includes(env.FALLBACK_MODE)) return {state:'disabled'};
+  const started = clock();
+  const expired = () => Math.abs(now + Math.max(0, clock() - started) - slot.time) > 120000;
+  const since = slot.day + 'T20:54:00Z';
+  const query = new URLSearchParams({branch:'main', created:'>=' + since, per_page:'100'});
+  const runs = complete(await (await github(`/actions/workflows/${REPORT_WORKFLOW}/runs?${query}`, env, fetcher)).json(), 'workflow_runs');
+  for (const run of runs) {
+    if (!Number.isSafeInteger(run.id) || run.id <= 0 || run.head_branch !== 'main'
+        || run.path !== REPORT_PATH || run.head_repository?.full_name !== REPOSITORY
+        || !Number.isFinite(Date.parse(run.created_at))) throw new Error('run_identity_unknown');
+    if (ACTIVE.has(run.status)) return {state:'hold', reason:'report_active'};
+    if (run.status !== 'completed') throw new Error('run_status_unknown');
+    // A completed successful normal report owns the day. Also avoid a
+    // second report if a manual or external report has already run.
+    if (run.conclusion === 'success' || run.event === 'workflow_dispatch')
+      return {state:'hold', reason:'report_already_attempted'};
+  }
+  if (expired()) return {state:'hold', reason:'stale_or_invalid_tick'};
+  if (env.FALLBACK_MODE === 'dry-run') return {state:'missing_report', day:slot.day};
+  const reserved = await storage.transaction(async tx => {
+    if (await tx.get('reservation')) return false;
+    await tx.put('reservation', {slot:slot.key,time:now,status:'dispatch_reserved'});
+    return true;
+  });
+  if (!reserved) return {state:'hold',reason:'slot_already_reserved'};
+  if (expired()) return {state:'hold',reason:'stale_after_reservation'};
+  try {
+    await github(`/actions/workflows/${REPORT_WORKFLOW}/dispatches`, env, fetcher, {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({ref:'main',inputs:{automatic_report_day:slot.day}}),
+    });
+    await storage.put('reservation',{slot:slot.key,time:now,status:'dispatch_accepted'});
+    return {state:'report_dispatched',day:slot.day};
+  } catch {
+    return {state:'hold',reason:'dispatch_outcome_unknown_slot_reserved'};
+  }
+}
+
 export class MetaFallbackSlot {
   constructor(state, env) { this.state = state; this.env = env; }
   async fetch(request) {
     try {
-      return Response.json(await dispatchOnce(await request.json(), this.env, this.state.storage));
+      const slot = await request.json();
+      return Response.json(slot.kind === 'nightly_report'
+        ? await dispatchNightlyReport(slot, this.env, this.state.storage)
+        : await dispatchOnce(slot, this.env, this.state.storage));
     } catch (error) { return Response.json({state:'hold', reason:'github_read_unverified', detail:safeReadReason(error)}); }
   }
 }
@@ -138,7 +197,10 @@ export default {
   fetch() { return new Response('Not found', {status:404}); },
   async scheduled(event, env, context) {
     if (Math.abs(Date.now() - event.scheduledTime) > 120000 || !env.META_FALLBACK_SLOTS) return;
-    for (const slot of slotsAt(event.scheduledTime)) {
+    const report = nightlyReportSlot(event.scheduledTime);
+    const slots = slotsAt(event.scheduledTime);
+    if (report) slots.push(report);
+    for (const slot of slots) {
       const stub = env.META_FALLBACK_SLOTS.get(env.META_FALLBACK_SLOTS.idFromName(slot.key));
       context.waitUntil(stub.fetch(new Request('https://scheduler.internal/tick', {
         method:'POST', body:JSON.stringify(slot),

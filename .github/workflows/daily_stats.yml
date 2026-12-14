@@ -11,6 +11,12 @@ on:
   schedule:
     - cron: '59 20 * * *'
   workflow_dispatch:
+    inputs:
+      automatic_report_day:
+        description: 'Internal Cloudflare nightly fallback date (YYYY-MM-DD); empty for manual test'
+        required: false
+        type: string
+        default: ''
   # One-time live verification only when the unique audit marker lands on main.
   push:
     branches: [main]
@@ -37,6 +43,10 @@ jobs:
         run: pip install --require-hashes -r requirements.txt
       - name: Kurulu Neon rapor surucusunu ekle
         run: python -m pip install 'psycopg[binary]==3.2.9'
+      - name: Validate nightly backup day before collecting any metrics
+        env:
+          EXTERNAL_NIGHTLY_DAY: ${{ inputs.automatic_report_day || '' }}
+        run: python nightly_report_guard.py
       - name: Istatistikleri Telefona Gonder
         timeout-minutes: 28
         env:
@@ -45,6 +55,8 @@ jobs:
           DASHBOARD_DATABASE_URL: ${{ secrets.DASHBOARD_DATABASE_URL }}
           GITHUB_TOKEN: ${{ github.token }}
           DATABASE_URL: ${{ secrets.DASHBOARD_DATABASE_URL }}
+          META_REPORT_CRON: ${{ github.event.schedule || '' }}
+          EXTERNAL_NIGHTLY_DAY: ${{ inputs.automatic_report_day || '' }}
           META_ONLY_REPORTING: 'true'
           META_ACTIVE_ONLY_REPORTING: 'true'
           MULTIPLATFORM_STATS_ENABLED: 'false'
