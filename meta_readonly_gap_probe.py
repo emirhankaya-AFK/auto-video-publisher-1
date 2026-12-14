@@ -1,5 +1,7 @@
 """One-time GET-only Facebook insights and Instagram cleanup inventory audit."""
 import json
+import os
+from collections import Counter
 import re
 from datetime import datetime
 from itertools import islice
@@ -62,8 +64,15 @@ def probe_facebook(targets, page_lookup, pages, get):
     return results
 
 
+def inventory_summary(report, required):
+    counts = Counter(row["account"] for row in report["candidates"])
+    return {account: counts.get(account, 0) if report["collection_complete"] else None
+            for account, platform in sorted(required)}
+
+
 def main():
-    print("FACEBOOK_INSIGHTS_PROBE " + json.dumps(probe_facebook(META_TARGETS, get_meta_page_info, graph_pages, graph_get), ensure_ascii=False), flush=True)
+    if os.getenv("INVENTORY_ONLY") != "true":
+        print("FACEBOOK_INSIGHTS_PROBE " + json.dumps(probe_facebook(META_TARGETS, get_meta_page_info, graph_pages, graph_get), ensure_ascii=False), flush=True)
     now = datetime.now(TZ)
     snapshot, errors = collect_instagram_snapshot(include_pages=False, excluded_accounts=EXCLUDED_ACCOUNTS)
     required = expected_instagram_sources(META_TARGETS, excluded_accounts=EXCLUDED_ACCOUNTS)
@@ -72,6 +81,8 @@ def main():
         "complete": report["collection_complete"],
         "required_accounts": len(required),
         "candidate_count": len(report["candidates"]),
+        "candidate_counts_by_account": inventory_summary(report, required),
+        "configured_automatic_deletion": os.getenv("OBSERVED_LOW_VIEW_DELETE_ENABLED", "").strip().lower() == "true",
         "held_count": len(report["held"]),
         "unavailable_sources": report["unavailable_sources"],
         "collection_errors": report["collection_errors"],
