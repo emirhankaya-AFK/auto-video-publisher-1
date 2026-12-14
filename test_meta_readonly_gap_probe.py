@@ -24,3 +24,12 @@ class GapProbeTests(unittest.TestCase):
         self.assertEqual(len(rows[0]["samples"]), 3)
         self.assertEqual(len(calls), 6)
         self.assertTrue(all(path.endswith("/video_insights") for path in calls))
+
+
+class InventorySummaryTests(unittest.TestCase):
+    def test_counts_and_missing_inventory(self):
+        from meta_readonly_gap_probe import inventory_summary
+        required={("A","Instagram"),("B","Instagram")}
+        report={"collection_complete":True,"candidates":[{"account":"A"},{"account":"A"}]}
+        self.assertEqual(inventory_summary(report,required),{"A":2,"B":0})
+        self.assertEqual(inventory_summary({**report,"collection_complete":False},required),{"A":None,"B":None})
