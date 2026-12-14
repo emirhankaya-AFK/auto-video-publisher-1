@@ -2525,8 +2525,10 @@ def publish():
                 if item.get("archive_replay") and not replay:
                     raise RuntimeError("Archive replay reservation invalid")
                 if not replay and os.getenv("ADVANCED_DEDUPE_ENABLED", "false").lower() == "true":
-                    from media_similarity import visual_fingerprint
-                    source_fingerprint = visual_fingerprint(video)
+                    from media_similarity import visual_fingerprint, visual_fingerprint_stream_recovery
+                    source_fingerprint = (visual_fingerprint_stream_recovery(video)
+                                          if item["route"] in {"tarladaki", "penguen", "gonle", "daily_laugh"}
+                                          else visual_fingerprint(video))
                 from subtitle_pipeline import prepare_subtitles
                 video, subtitle_receipt = prepare_subtitles(
                     video, item["route"], ROOT / "subtitles" / item["route"] / item["id"])

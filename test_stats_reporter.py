@@ -777,6 +777,8 @@ class ArchivedLastGoodMetricsTests(unittest.TestCase):
         self.assertEqual(should_send.call_args_list[1].args[0], "daily-stats-engagement-health-telegram|2026-11-26")
         ntfy.assert_called_once()
         telegram.assert_called_once()
+        self.assertIn("normal report", ntfy.call_args.args[1])
+        self.assertIn("normal report", telegram.call_args.args[1])
         self.assertIn("ETKİLEŞİM SAĞLIK DENETİMİ", ntfy.call_args.args[1])
         self.assertIn("ETKİLEŞİM SAĞLIK DENETİMİ", telegram.call_args.args[1])
         self.assertEqual(mark.call_count, 2)
@@ -799,7 +801,8 @@ class ArchivedLastGoodMetricsTests(unittest.TestCase):
              patch("stats_reporter.mark_result"):
             notify_report_if_usable(report)
         self.assertLessEqual(len(ntfy.call_args.args[1].encode("utf-8")), 4096)
-        self.assertIn("ETKİLEŞİM SAĞLIK DENETİMİ", telegram.call_args.args[1])
+        self.assertTrue(ntfy.call_args.args[1].startswith("x" * 3900))
+        self.assertTrue(telegram.call_args.args[1].startswith("x" * 3900))
 
     def test_oversized_optional_source_detail_preserves_one_health_notification(self):
         from stats_reporter import notify_report_if_usable
@@ -813,20 +816,20 @@ class ArchivedLastGoodMetricsTests(unittest.TestCase):
         })
         def bounded_ntfy(_title, body, **_kwargs):
             self.assertLessEqual(len(body.encode("utf-8")), 4096)
-            self.assertTrue(body.startswith(required))
+            self.assertTrue(body.startswith("statistics summary"))
             self.assertIn("GitHub Actions raporu", body)
             return {"server_ack": True}
 
         with (patch.dict(os.environ, {"GITHUB_EVENT_NAME": "schedule", "GITHUB_RUN_ATTEMPT": "1"}),
               patch("stats_reporter.should_send", return_value=True),
-              patch("stats_reporter.compact_phone_report", side_effect=ValueError("wrong formatter")) as compact,
+              patch("stats_reporter.compact_phone_report", return_value="statistics summary\n" + "é" * 1850) as compact,
               patch("stats_reporter.format_engagement_health_digest", return_value=required),
               patch("instagram_source_report.format_daily_source_report", return_value="ğ" * 4000),
               patch("stats_reporter.send_ntfy", side_effect=bounded_ntfy) as send,
               patch("stats_reporter.telegram_configured", return_value=False),
               patch("stats_reporter.mark_result")):
             self.assertEqual(notify_report_if_usable(report), "notification_checked")
-        compact.assert_not_called()
+        compact.assert_called_once()
         send.assert_called_once()
 
     def test_scheduled_rerun_does_not_send_a_second_digest(self):
@@ -914,3 +917,12 @@ class IndependentScheduledDeliveryTests(unittest.TestCase):
             "status": "server_ack", "dedupe_persisted": False,
         })
 
+
+
+def test_active_nightly_targets_exclude_cancelled_toonzone():
+    import stats_reporter
+    with patch.dict(os.environ, {"META_ACTIVE_ONLY_REPORTING": "true"}):
+        accounts = stats_reporter.reporting_accounts()
+        assert len(accounts) == 5
+        assert len(stats_reporter.reporting_meta_targets()) == 10
+        assert not any(config[1] == "toonzone" for config in accounts.values())

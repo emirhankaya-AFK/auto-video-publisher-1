@@ -71,6 +71,21 @@ ACCOUNT_TARGETS = {
     "📺 ToonZone": (4, "toonzone", "TOONZONE_DRIVE_FOLDER_ID", ("fb", "ig")),
 }
 
+def reporting_accounts():
+    """Nightly production reporting covers only owner-active destinations."""
+    if os.getenv("META_ACTIVE_ONLY_REPORTING", "").lower() != "true":
+        return ACCOUNT_TARGETS
+    return {account: config for account, config in ACCOUNT_TARGETS.items()
+            if config[1] in {"tarladaki", "penguen", "gonle", "daily_laugh", "film"}}
+
+
+def reporting_meta_targets():
+    if os.getenv("META_ACTIVE_ONLY_REPORTING", "").lower() != "true":
+        return META_TARGETS
+    accounts = reporting_accounts()
+    return tuple(row for row in META_TARGETS if row[0] in accounts)
+
+
 PLATFORM_SLOT_PROPERTY = {
     "yt1": "done_yt1_slot", "yt2": "done_yt2_slot", "yt_daily": "done_yt_daily_slot",
     "fb": "done_fb_slot", "fb_film_1": "done_fb_film_1_slot",
@@ -486,7 +501,7 @@ def _collect_snapshot(now, *, report_day=None):
         ))
 
     multiplatform = os.getenv("MULTIPLATFORM_STATS_ENABLED") == "true"
-    for account, page_name, platform in META_TARGETS:
+    for account, page_name, platform in reporting_meta_targets():
         api = "meta.graph.video.views" if platform.startswith("Facebook") else "meta.graph.ig_media_insights.views"
         try:
             page = get_meta_page_info(page_name)
@@ -516,7 +531,7 @@ def _collect_snapshot(now, *, report_day=None):
             save_platform(account, platform, None, api, exc)
     if multiplatform:
         from threads_live_publish import error_label
-        for account, (_target, route, _folder, _keys) in ACCOUNT_TARGETS.items():
+        for account, (_target, route, _folder, _keys) in reporting_accounts().items():
             api = "threads.graph.post.insights.views"
             try:
                 data = threads_video_snapshot(
@@ -761,7 +776,7 @@ def build_report(now=None):
         if os.getenv('ENGAGEMENT_HISTORY_ENABLED', 'false').lower() == 'true':
             from performance_history import collect_engagement
             engagement, engagement_errors = collect_engagement(
-                META_TARGETS, get_meta_page_info, graph_get, graph_pages,
+                reporting_meta_targets(), get_meta_page_info, graph_get, graph_pages,
                 measured_at=now.isoformat(timespec='seconds'), period=today)
             records.extend(engagement)
             # Engagement is independent of view collection. Missing optional
@@ -807,8 +822,8 @@ def build_report(now=None):
             except Exception as exc:
                 errors.append(f"GitHub yayın sayacı: {safe_error(exc)}")
         report_accounts = {}
-        for account, (target, route, _folder, _keys) in ACCOUNT_TARGETS.items():
-            platform_names = {p for owner, _page, p in META_TARGETS if owner == account}
+        for account, (target, route, _folder, _keys) in reporting_accounts().items():
+            platform_names = {p for owner, _page, p in reporting_meta_targets() if owner == account}
             platform_names.update(platform for owner, platform in snapshot if owner == account)
             platforms = {p: _platform_totals(snapshot, previous, account, p, today) for p in sorted(platform_names)}
             if delayed:
@@ -1170,12 +1185,18 @@ def notify_report_if_usable(report, *, send=None):
         delivery = {"phone_delivery_verified": False}
         report.comparison["notification_delivery"] = delivery
         try:
+            # Statistics are the primary nightly report. Health is optional
+            # context, never a substitute for view and publication figures.
+            body = compact_phone_report(str(report), list(reporting_accounts()))
             health_report = report.comparison.get("engagement_health")
             if isinstance(health_report, dict):
                 health_digest = format_engagement_health_digest(health_report)
-                body = health_digest
-            else:
-                body = compact_phone_report(str(report), list(ACCOUNT_TARGETS))
+                if len((body + "\n\n" + health_digest).encode("utf-8")) <= MAX_NTFY_MESSAGE_BYTES:
+                    body += "\n\n" + health_digest
+                else:
+                    pointer = "\n\n🔎 Etkileşim sağlık ayrıntıları: GitHub Actions raporu."
+                    if len((body + pointer).encode("utf-8")) <= MAX_NTFY_MESSAGE_BYTES:
+                        body += pointer
         except Exception as exc:
             delivery["format"] = {"status": "failed", "error_type": type(exc).__name__}
             return "notification_transport_failed"
@@ -1231,8 +1252,7 @@ def notify_report_if_usable(report, *, send=None):
                 delivery["telegram"] = {"status": "duplicate_suppressed"}
             else:
                 receipt = send_telegram(
-                    f"🌙 Günlük etkileşim sağlık raporu — {day}",
-                    health_digest if isinstance(health_report, dict) else body)
+                    f"🌙 Günlük sosyal medya raporu — {day}", body)
                 delivered = isinstance(receipt, dict) and receipt.get("server_ack") is True
                 delivery["telegram"] = {"status": "server_ack" if delivered else "ack_missing"}
                 telegram_failed = not delivered
