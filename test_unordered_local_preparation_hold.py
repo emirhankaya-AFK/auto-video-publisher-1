@@ -118,3 +118,43 @@ class LocalPreparationHoldTests(unittest.TestCase):
             for route in ('film','film_second','toonzone'):
                 self.assertFalse(held(route, item, self.state(route),
                                       ['facebook','instagram'], '2026-11-05'))
+
+    def test_hashed_deterministic_local_media_defect_quarantines_across_days_automatically(self):
+        item = {'id': 'fresh-broken-drive-id', 'name': '999.mp4'}
+        digest = 'a' * 64
+        with patch.dict(os.environ, {'GITHUB_RUN_ID': '52000000000'}):
+            for diag in ('missing_moov_atom', 'silent_audio_samples', 'black_screen_samples'):
+                state = {'entries': {f'penguen:{p}:{item["id"]}': {
+                    'route': 'penguen', 'platform': p, 'file': '999.mp4',
+                    'day': '2026-12-25', 'run_id': '51900000000', 'status': 'ready',
+                    'source_sha256': digest,
+                    'failure': {'reason': 'source_or_cover_preparation_failed',
+                                'media_diagnostic': diag,
+                                'safe_to_repost': True},
+                } for p in ('facebook', 'instagram')}}
+                self.assertTrue(held('penguen', item, state,
+                                     ['facebook', 'instagram'], '2026-12-26'))
+                # Replacement upload with a new Drive ID is not quarantined.
+                self.assertFalse(held('penguen', {'id': 'replacement-id', 'name': '999.mp4'},
+                                      state, ['facebook', 'instagram'], '2026-12-26'))
+
+            # Transient failure without deterministic defect does NOT stay held next day.
+            transient = {'entries': {f'penguen:{p}:{item["id"]}': {
+                'route': 'penguen', 'platform': p, 'file': '999.mp4',
+                'day': '2026-12-25', 'run_id': '51900000000', 'status': 'ready',
+                'source_sha256': digest,
+                'failure': {'reason': 'source_or_cover_preparation_failed',
+                            'media_diagnostic': 'N/A',
+                            'safe_to_repost': True},
+            } for p in ('facebook', 'instagram')}}
+            self.assertFalse(held('penguen', item, transient,
+                                  ['facebook', 'instagram'], '2026-12-26'))
+
+            # Missing sha256 does NOT quarantine across days.
+            no_hash = copy.deepcopy(transient)
+            for row in no_hash['entries'].values():
+                row['failure']['media_diagnostic'] = 'silent_audio_samples'
+                del row['source_sha256']
+            self.assertFalse(held('penguen', item, no_hash,
+                                  ['facebook', 'instagram'], '2026-12-26'))
+

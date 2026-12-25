@@ -1208,13 +1208,22 @@ _CONFIRMED_UNREADABLE_SHARED_SOURCES = {
 }
 
 
+_DETERMINISTIC_LOCAL_MEDIA_DEFECTS = frozenset({
+    "missing_moov_atom",
+    "silent_audio_samples",
+    "black_screen_samples",
+})
+
+
 def quarantined_unordered_local_failure(route, item, state, platforms, day):
     """Skip an already proven pre-upload-broken clip, never an uncertain POST.
 
-    Limit this to unordered feeds. Normally the hold lasts one
-    publication day; an independently verified local source failure can stay held.
-    Every active platform must have an exact prior source, file and local-only
-    failure record. Do not alter those records or release any old intents.
+    Limit this to unordered feeds. Normally the hold lasts one publication day;
+    an independently verified local source failure or a hashed deterministic
+    local media defect (missing moov atom, silent audio, black screen) stays
+    held across days for that exact Drive ID. Every active platform must have
+    an exact prior source, file and local-only failure record. Do not alter
+    those records or release any old intents.
     """
     if route not in {"tarladaki", "penguen", "gonle", "daily_laugh"} or not platforms:
         return False
@@ -1226,14 +1235,27 @@ def quarantined_unordered_local_failure(route, item, state, platforms, day):
         entry = state.get("entries", {}).get(
             f"{route}:{platform}:{item['id']}", {})
         failure = entry.get("failure") or {}
+        if confirmed:
+            day_or_cross_day_ok = (
+                entry.get("day") == day or (
+                    str(entry.get("run_id")) == confirmed.get("run_id")
+                    and (not confirmed.get("sha256")
+                         or entry.get("source_sha256") == confirmed["sha256"])
+                )
+            )
+        else:
+            digest = entry.get("source_sha256")
+            deterministic_defect = (
+                isinstance(failure, dict)
+                and failure.get("media_diagnostic") in _DETERMINISTIC_LOCAL_MEDIA_DEFECTS
+                and isinstance(digest, str)
+                and bool(re.fullmatch(r"[0-9a-f]{64}", digest))
+            )
+            day_or_cross_day_ok = entry.get("day") == day or deterministic_defect
         if not (
             entry.get("route") == route and entry.get("platform") == platform
             and entry.get("file") == item["name"]
-            and (entry.get("day") == day or (
-                str(entry.get("run_id")) == confirmed.get("run_id")
-                and (not confirmed.get("sha256")
-                     or entry.get("source_sha256") == confirmed["sha256"])
-            ))
+            and day_or_cross_day_ok
             and entry.get("status") == "ready"
             and isinstance(failure, dict)
             and failure.get("reason") == "source_or_cover_preparation_failed"
