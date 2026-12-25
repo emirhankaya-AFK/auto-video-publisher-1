@@ -84,6 +84,37 @@ class PublicationReceiptTests(unittest.TestCase):
         self.assertEqual(params[:4], (7, "12345", "penguen/342.mp4", occurred_at))
         self.assertEqual((inserted, skipped), (0, 0))
 
+    def test_trusted_run_accepts_external_slot_run_name_for_publisher_workflow(self):
+        import json
+        from unittest.mock import patch
+        from neon_publication_sync import REPOSITORY, trusted_run
+
+        base_run = {
+            "id": 51807065945,
+            "name": "AVP external_slot:tarladaki:1798211220",
+            "path": ".github/workflows/public_link_schedule.yml",
+            "head_branch": "main",
+            "status": "completed",
+            "head_repository": {"full_name": REPOSITORY},
+            "head_sha": "84abf432c969e1e9fafe65f3b1e331d8a37c39aa",
+        }
+        with patch("neon_publication_sync._request",
+                   return_value=json.dumps(base_run).encode("utf-8")):
+            run = trusted_run("51807065945", "tok", repository=REPOSITORY)
+        self.assertEqual(run["name"], "AVP external_slot:tarladaki:1798211220")
+
+        bad_name = dict(base_run, name="AVP external_slot:tarladaki:bad")
+        with patch("neon_publication_sync._request",
+                   return_value=json.dumps(bad_name).encode("utf-8")):
+            with self.assertRaisesRegex(ValueError, "publisher_run_not_trusted"):
+                trusted_run("51807065945", "tok", repository=REPOSITORY)
+
+        bad_path = dict(base_run, path=".github/workflows/other.yml")
+        with patch("neon_publication_sync._request",
+                   return_value=json.dumps(bad_path).encode("utf-8")):
+            with self.assertRaisesRegex(ValueError, "publisher_run_not_trusted"):
+                trusted_run("51807065945", "tok", repository=REPOSITORY)
+
 
 if __name__ == "__main__":
     unittest.main()

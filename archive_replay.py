@@ -27,6 +27,7 @@ OWNER_HOLD_IDS = frozenset({
     "1QES8SKz2jTSvZF7QtnTzRUGiKEAsMcdK",
     "1xPX5gVpmX5UCO3unim5L-iYE2PYIdkql",
     "19DUc7Ioc0boAze3AicIatk_mZSJcG2xH",  # tarladaki 770.mp4 (orphaned pre-publish intent from run 49576121037)
+    "1yBkrHbKFJgmte1Qt7EbiJxVBMuPkPZCD",  # penguen 597.mp4 (orphaned pre-publish intent from run 50995273931)
 })
 
 

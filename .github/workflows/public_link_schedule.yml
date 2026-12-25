@@ -392,7 +392,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 90
       - name: Preserve all results, including partial failures
-        if: always()
+        if: always() && (steps.release_gate.outputs.publish_allowed != 'true' || steps.publish.outcome != 'skipped')
         uses: actions/upload-artifact@v4
         with:
           name: link-state-result-${{ matrix.account_scope }}

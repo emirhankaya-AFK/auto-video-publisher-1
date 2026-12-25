@@ -105,12 +105,20 @@ def _download_artifact(url: str, token: str) -> bytes:
     return data
 
 
+EXTERNAL_SLOT_RUN_NAME_RE = re.compile(r"^AVP external_slot:[a-z0-9_]+:[0-9]+$")
+
+
 def trusted_run(run_id: str, token: str, *, repository: str) -> dict:
     if repository != REPOSITORY or not run_id.isdecimal() or not token:
         raise ValueError("untrusted_publisher_run")
     raw = _request(f"{API}/repos/{REPOSITORY}/actions/runs/{run_id}", token)
     run = json.loads(raw)
-    if (str(run.get("id")) != run_id or run.get("name") != WORKFLOW_NAME
+    run_name = run.get("name")
+    valid_name = (
+        run_name == WORKFLOW_NAME
+        or (isinstance(run_name, str) and bool(EXTERNAL_SLOT_RUN_NAME_RE.fullmatch(run_name)))
+    )
+    if (str(run.get("id")) != run_id or not valid_name
             or run.get("path") != ".github/workflows/public_link_schedule.yml"
             or run.get("head_branch") != "main" or run.get("status") != "completed"
             or run.get("head_repository", {}).get("full_name") != REPOSITORY

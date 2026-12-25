@@ -48,3 +48,74 @@ def switch_film_source(route, videos, catalog):
     if parts != set(range(1, EXPECTED_PARTS + 1)):
         raise RuntimeError("new_film_source_selection_incomplete")
     return selected
+
+
+EXCLUDED_LEGACY_SERIES = frozenset({
+    "avanak apti",
+    "bickin",
+    "yoksul 1986",
+    "en buyuk saban",
+})
+DUPLICATE_EXPORT_SUFFIX = re.compile(r"\s*\(\d+\)$")
+
+
+def _handoff_complete(route, handoff_videos, state, platforms):
+    entries = state.get("entries", {}) if isinstance(state, dict) else {}
+    if not isinstance(entries, dict) or not handoff_videos or not platforms:
+        return False
+    done_files = {
+        (row.get("platform"), row.get("file"))
+        for row in entries.values()
+        if isinstance(row, dict) and row.get("route") == route and row.get("status") == "done"
+    }
+    for video in handoff_videos:
+        vid = str(video.get("id") or "")
+        name = video.get("name")
+        for platform in platforms:
+            entry = entries.get(f"{route}:{platform}:{vid}")
+            if isinstance(entry, dict) and entry.get("status") == "done":
+                continue
+            if (platform, name) in done_files:
+                continue
+            return False
+    return True
+
+
+def select_post_handoff_film_series(route, handoff_videos, all_videos, catalog, state, platforms):
+    """Continue with remaining complete film series once En_Buyuk_Saban 1-32 is done.
+
+    Historical abandoned/completed series (Avanak Apti, Bıçkın, Yoksul 1986,
+    En Büyük Şaban) remain excluded so old held/uncertain intents are never
+    touched or retried.
+    """
+    if route not in ALLOWED_ROUTES or not _handoff_complete(route, handoff_videos, state, platforms):
+        return list(handoff_videos), False
+    from pathlib import Path
+    from ordered_channels import parse_order
+
+    grouped = {}
+    for video in all_videos:
+        if not isinstance(video, dict) or not isinstance(video.get("name"), str):
+            continue
+        stem = Path(video["name"]).stem
+        if DUPLICATE_EXPORT_SUFFIX.search(stem):
+            continue
+        order = parse_order(stem, "film")
+        if not order:
+            continue
+        series_key, part_num = order
+        if series_key in EXCLUDED_LEGACY_SERIES or part_num < 1:
+            continue
+        if f"{stem}.txt" not in catalog or not str(video.get("id") or ""):
+            continue
+        grouped.setdefault(series_key, {})[part_num] = video
+
+    selected = []
+    for series_key in sorted(grouped):
+        parts_map = grouped[series_key]
+        max_part = max(parts_map)
+        if max_part < 2 or set(parts_map) != set(range(1, max_part + 1)):
+            continue
+        for part_num in range(1, max_part + 1):
+            selected.append(parts_map[part_num])
+    return selected, True

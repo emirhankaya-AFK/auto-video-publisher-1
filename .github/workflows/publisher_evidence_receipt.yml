@@ -29,6 +29,7 @@ jobs:
           REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
           RUN_NAME: ${{ github.event.workflow_run.name }}
+          RUN_PATH: ${{ github.event.workflow_run.path }}
           RUN_ID: ${{ github.event.workflow_run.id }}
           RUN_SHA: ${{ github.event.workflow_run.head_sha }}
           RUN_URL: ${{ github.event.workflow_run.html_url }}
@@ -51,7 +52,15 @@ jobs:
               "Film ToonZone full compact 180s IG upload-only (NO publish)": "ig_full_compact",
           }
           name = os.environ["RUN_NAME"]
-          if name not in names:
+          path = os.environ.get("RUN_PATH", "")
+          if name in names:
+              key = names[name]
+              workflow_label = name
+          elif (path == ".github/workflows/public_link_schedule.yml"
+                and re.fullmatch(r"AVP external_slot:[a-z0-9_]+:[0-9]+", name)):
+              key = "publisher"
+              workflow_label = "Public link Meta automation"
+          else:
               raise SystemExit("Unexpected upstream workflow")
           api_url = "https://api.github.com/repos/" + os.environ["REPO"] + "/issues/11"
           headers = {
@@ -74,13 +83,12 @@ jobs:
           state = json.loads(marker.group(1)) if marker else {}
           if not isinstance(state, dict):
               raise SystemExit("Invalid existing receipt")
-          key = names[name]
           new_id = int(os.environ["RUN_ID"])
           old = state.get(key)
           if isinstance(old, dict) and int(old.get("run_id", 0)) > new_id:
               raise SystemExit(0)  # older completion must not overwrite newer
           state[key] = {
-              "workflow": name,
+              "workflow": workflow_label,
               "run_id": new_id,
               "conclusion": os.environ["RUN_RESULT"],
               "commit": os.environ["RUN_SHA"][:12],

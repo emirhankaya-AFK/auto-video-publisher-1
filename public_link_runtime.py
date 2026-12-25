@@ -1682,24 +1682,38 @@ def plan(audit=False):
             # Part 3. Reconcile historical ledger and remote history as usual,
             # but plan ONLY the complete fresh series. No old intent is reset.
             if os.getenv("FILM_HANDOFF_TO_EN_BUYUK_SABAN", "false").lower() == "true":
-                from film_series_transition import switch_film_source
-                videos = switch_film_source(route, videos, files)
+                from film_series_transition import select_post_handoff_film_series, switch_film_source
+                handoff_videos = switch_film_source(route, videos, files)
                 if film_gap_once and route == "film":
                     # Part 1-5 have already posted; never plan duplicates.
                     allowed = {f"En_Buyuk_Saban_Part_{i}.mp4" for i in range(6, 11)}
-                    videos = [video for video in videos if video["name"] in allowed]
+                    videos = [video for video in handoff_videos if video["name"] in allowed]
                     if len(videos) != 5:
                         raise RuntimeError("film_gap_source_selection_incomplete")
-                if film_ten_once and route == "film":
+                    report.append(
+                        "FILM HANDOFF: complete En_Buyuk_Saban Part 1-32 selected; "
+                        "historical Bickin/Yoksul receipts preserved and checked.")
+                elif film_ten_once and route == "film":
                     # Exclude Part 11+ even if the daily accounting target is
                     # higher because of already-published unrelated videos.
                     allowed = {f"En_Buyuk_Saban_Part_{i}.mp4" for i in range(1, 11)}
-                    videos = [video for video in videos if video["name"] in allowed]
+                    videos = [video for video in handoff_videos if video["name"] in allowed]
                     if len(videos) != 10:
                         raise RuntimeError("film_ten_source_selection_incomplete")
-                report.append(
-                    "FILM HANDOFF: complete En_Buyuk_Saban Part 1-32 selected; "
-                    "historical Bickin/Yoksul receipts preserved and checked.")
+                    report.append(
+                        "FILM HANDOFF: complete En_Buyuk_Saban Part 1-32 selected; "
+                        "historical Bickin/Yoksul receipts preserved and checked.")
+                else:
+                    videos, handoff_completed = select_post_handoff_film_series(
+                        route, handoff_videos, replay_videos, files, state, platforms)
+                    if handoff_completed:
+                        report.append(
+                            "FILM HANDOFF COMPLETE: En_Buyuk_Saban Part 1-32 done; "
+                            "continuing with remaining complete film series while preserving historical receipts.")
+                    else:
+                        report.append(
+                            "FILM HANDOFF: complete En_Buyuk_Saban Part 1-32 selected; "
+                            "historical Bickin/Yoksul receipts preserved and checked.")
         elif source == "toonzone":
             videos = [v for v in videos if parse_order(Path(v["name"]).stem, "cartoon")]
             videos.sort(key=lambda v: parse_order(Path(v["name"]).stem, "cartoon"))

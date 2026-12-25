@@ -45,6 +45,54 @@ class FilmSeriesTransitionTests(unittest.TestCase):
         self.assertEqual(switch_film_source("toonzone", videos, {}), videos)
         self.assertEqual(switch_film_source("penguen", videos, {}), videos)
 
+    def test_post_handoff_stays_on_saban_until_all_parts_done(self):
+        from film_series_transition import select_post_handoff_film_series
+
+        videos, catalog = fixture()
+        extra = [
+            {"id": "k-1", "name": "Kibar_Feyzo_Part_1.mp4"},
+            {"id": "k-2", "name": "Kibar_Feyzo_Part_2.mp4"},
+        ]
+        for row in extra:
+            catalog[row["name"]] = row
+            catalog[row["name"].replace(".mp4", ".txt")] = {"id": "txt-" + row["id"]}
+        all_videos = videos + extra
+        state = {"entries": {
+            f"film:{p}:{row['id']}": {"route": "film", "platform": p, "file": row["name"], "status": "done"}
+            for row in videos[:-1] for p in ("facebook", "instagram")
+        }}
+        selected, completed = select_post_handoff_film_series(
+            "film", videos, all_videos, catalog, state, ("facebook", "instagram"))
+        self.assertFalse(completed)
+        self.assertEqual(len(selected), EXPECTED_PARTS)
+
+    def test_post_handoff_advances_to_complete_new_series_and_excludes_legacy_and_gapped(self):
+        from film_series_transition import select_post_handoff_film_series
+
+        videos, catalog = fixture()
+        extra = [
+            {"id": "old-bickin", "name": "Bickin_Part_8.mp4"},
+            {"id": "old-avanak", "name": "Avanak_Apti_Part_10.mp4"},
+            {"id": "gap-1", "name": "Keriz_Part_1.mp4"},
+            {"id": "gap-3", "name": "Keriz_Part_3.mp4"},
+            {"id": "dup-1", "name": "Tosun_Pasa_Part_1 (1).mp4"},
+            {"id": "tp-2", "name": "Tosun_Pasa_Part_2.mp4"},
+            {"id": "tp-1", "name": "Tosun_Pasa_Part_1.mp4"},
+        ]
+        for row in extra:
+            catalog[row["name"]] = row
+            catalog[row["name"].replace(".mp4", ".txt")] = {"id": "txt-" + row["id"]}
+        all_videos = videos + extra
+        state = {"entries": {
+            f"film:{p}:{row['id']}": {"route": "film", "platform": p, "file": row["name"], "status": "done"}
+            for row in videos for p in ("facebook", "instagram")
+        }}
+        selected, completed = select_post_handoff_film_series(
+            "film", videos, all_videos, catalog, state, ("facebook", "instagram"))
+        self.assertTrue(completed)
+        self.assertEqual([row["name"] for row in selected],
+                         ["Tosun_Pasa_Part_1.mp4", "Tosun_Pasa_Part_2.mp4"])
+
 
 if __name__ == "__main__":
     unittest.main()
