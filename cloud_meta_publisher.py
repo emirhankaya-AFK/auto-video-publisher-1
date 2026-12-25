@@ -56,7 +56,7 @@ def upload_facebook_reel(page, video_path: str, caption: str):
     init_resp = requests.post(init_url, data={
         "upload_phase": "start",
         "access_token": page_token
-    }).json()
+    }, timeout=60).json()
     
     if "video_id" not in init_resp or "upload_url" not in init_resp:
         raise RuntimeError(f"FB Reels başlatma hatası: {init_resp}")
@@ -72,7 +72,7 @@ def upload_facebook_reel(page, video_path: str, caption: str):
     with open(video_path, "rb") as f:
         video_data = f.read()
         
-    upload_resp = requests.post(upload_url, headers=headers, data=video_data)
+    upload_resp = requests.post(upload_url, headers=headers, data=video_data, timeout=300)
     if upload_resp.status_code not in (200, 201):
         raise RuntimeError(f"FB Video yükleme hatası: {upload_resp.text}")
         
@@ -84,7 +84,7 @@ def upload_facebook_reel(page, video_path: str, caption: str):
         "video_state": "PUBLISHED",
         "description": caption
     }
-    finish_resp = requests.post(finish_url, data=finish_data).json()
+    finish_resp = requests.post(finish_url, data=finish_data, timeout=60).json()
     if not finish_resp.get("success"):
         raise RuntimeError(f"FB Reels yayınlama hatası: {finish_resp}")
         
@@ -107,7 +107,7 @@ def upload_instagram_reel(page, video_path: str, caption: str):
         "media_type": "REELS",
         "caption": caption
     }
-    init_res = requests.post(container_url, data=container_data).json()
+    init_res = requests.post(container_url, data=container_data, timeout=60).json()
     if "id" not in init_res or "uri" not in init_res:
         raise RuntimeError(f"Instagram Container başlatma hatası: {init_res}")
         
@@ -122,14 +122,14 @@ def upload_instagram_reel(page, video_path: str, caption: str):
     with open(video_path, "rb") as f:
         video_data = f.read()
         
-    upload_resp = requests.post(upload_uri, headers=headers, data=video_data)
+    upload_resp = requests.post(upload_uri, headers=headers, data=video_data, timeout=300)
     if upload_resp.status_code not in (200, 201):
         raise RuntimeError(f"Instagram Video yükleme hatası: {upload_resp.text}")
         
     status_url = f"https://graph.facebook.com/v20.0/{container_id}?fields=status_code&access_token={page_token}"
     for _ in range(30):
         time.sleep(5)
-        st_res = requests.get(status_url).json()
+        st_res = requests.get(status_url, timeout=30).json()
         status_code = st_res.get("status_code")
         print(f"  -> Instagram İşleme Durumu: {status_code}")
         if status_code == "FINISHED":
@@ -141,7 +141,7 @@ def upload_instagram_reel(page, video_path: str, caption: str):
     pub_res = requests.post(pub_url, data={
         "creation_id": container_id,
         "access_token": page_token
-    }).json()
+    }, timeout=60).json()
     
     if "id" not in pub_res:
         raise RuntimeError(f"Instagram yayınlama hatası: {pub_res}")
