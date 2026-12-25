@@ -67,6 +67,24 @@ class WorkflowSecurityHardeningTests(unittest.TestCase):
         self.assertIn("RUN_PATH: ${{ github.event.workflow_run.path }}", text)
         self.assertIn("AVP external_slot:[a-z0-9_]+:[0-9]+", text)
 
+    def test_all_python_http_calls_specify_timeout(self):
+        import ast
+
+        root = Path(__file__).parent
+        missing = []
+        for path in sorted(root.glob("*.py")):
+            if path.name.startswith("test_"):
+                continue
+            tree = ast.parse(path.read_text(encoding="utf-8"), filename=path.name)
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+                    if node.func.attr in {"get", "post", "put", "delete", "patch", "urlopen"}:
+                        if isinstance(node.func.value, ast.Name) and node.func.value.id in {"requests", "urllib", "request"}:
+                            kw_names = {k.arg for k in node.keywords}
+                            if "timeout" not in kw_names:
+                                missing.append(f"{path.name}:{node.lineno}:{node.func.attr}")
+        self.assertEqual(missing, [], f"HTTP calls missing explicit timeout=: {missing}")
+
 
 if __name__ == "__main__":
     unittest.main()
